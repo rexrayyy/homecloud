@@ -50,6 +50,7 @@ type App struct {
 	input     io.WriteCloser
 	sftp      *sftp.Client
 	rdpHost   string
+	sudoPass  string
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -90,7 +91,43 @@ func (a *App) Connect(c SSHConfig) (ConnectionStatus, error) {
 	if err != nil {
 		return a.Status(), err
 	}
-	timer := time.AfterFunc(30*time.Second, func() { conn.Close() })
+	// An automatic server upgrade (stop, upload, restart, health-check) can take
+	// well over a minute on a slow link, so the connection gets a longer budget.
+	budget := 90 * time.Second
+	if c.AllowUpdate {
+		budget = 4 * time.Minute
+	}
+	timer := time.AfterFunc(budget, func() { conn.Close() })
+	warning := ""
+	if err := ensureServerVersion(conn, c.ServerPort, c.AllowUpdate); err != nil {
+		if !c.AllowUpdate && strings.HasPrefix(err.Error(), "server_outdated") {
+			// An older server is not a blocker: connect anyway and let features
+			// that need newer endpoints explain themselves. This avoids locking
+			// the user out when the automatic upgrade cannot run.
+			warning = err.Error()
+		} else if !c.AllowUpdate {
+			timer.Stop()
+			conn.Close()
+			return a.Status(), err
+		} else {
+			// The upgrade was attempted but failed: reconnect and keep using the
+			// existing server rather than refusing to connect.
+			timer.Stop()
+			conn.Close()
+			conn2, dialErr := connectSSH(c, func(_ string, _ net.Addr, key ssh.PublicKey) error {
+				if ssh.FingerprintSHA256(key) != c.Fingerprint {
+					return fmt.Errorf("SSH host fingerprint mismatch; connection blocked")
+				}
+				return nil
+			}, true)
+			if dialErr != nil {
+				return a.Status(), fmt.Errorf("server update failed (%v) and reconnect failed: %w", err, dialErr)
+			}
+			conn = conn2
+			warning = err.Error()
+			timer = time.AfterFunc(budget, func() { conn.Close() })
+		}
+	}
 	token, err := retrieveToken(conn, c.ServerPort)
 	if err != nil {
 		timer.Stop()
@@ -123,6 +160,7 @@ func (a *App) Connect(c SSHConfig) (ConnectionStatus, error) {
 	a.token = token
 	a.host = c.Host
 	a.port = c.ServerPort
+	a.sudoPass = c.Password
 	a.mu.Unlock()
 	go func() {
 		_ = conn.Wait()
@@ -134,7 +172,11 @@ func (a *App) Connect(c SSHConfig) (ConnectionStatus, error) {
 			a.emit("connection:closed", "SSH connection closed")
 		}
 	}()
-	return a.Status(), nil
+	status := a.Status()
+	if warning != "" {
+		status.Message = warning
+	}
+	return status, nil
 }
 func (a *App) disconnectIf(expected *ssh.Client) {
 	a.mu.Lock()
@@ -152,6 +194,7 @@ func (a *App) disconnectIf(expected *ssh.Client) {
 	a.terminal = nil
 	a.input = nil
 	a.sftp = nil
+	a.sudoPass = ""
 	a.mu.Unlock()
 	if t != nil {
 		t.Close()
@@ -270,33 +313,51 @@ func (a *App) remote(ctx context.Context, method, p string, body io.Reader) (*ht
 		return nil, fmt.Errorf("SSH server request failed: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		resp.Body.Close()
-		return nil, fmt.Errorf("server returned HTTP %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		msg := strings.TrimSpace(string(raw))
+		code := ""
+		var payload struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if json.Unmarshal(raw, &payload) == nil && payload.Error != "" {
+			msg = payload.Error
+			code = payload.Code
+		}
+		if msg == "" {
+			msg = http.StatusText(resp.StatusCode)
+		}
+		if code != "" {
+			return nil, fmt.Errorf("server_error code=%s status=%d: %s", code, resp.StatusCode, msg)
+		}
+		return nil, fmt.Errorf("server_error status=%d: %s", resp.StatusCode, msg)
 	}
 	return resp, nil
 }
 func (a *App) Request(p, body string) (string, error) {
 	method := "GET"
-	switch p {
-	case "/api/v1/health", "/api/v1/stats", "/api/v1/processes", "/api/v1/containers":
+	readPaths := map[string]bool{
+		"/api/v1/health": true, "/api/v1/stats": true, "/api/v1/processes": true,
+		"/api/v1/containers": true, "/api/v1/containers/stats": true,
+		"/api/v1/disks": true, "/api/v1/sensors": true, "/api/v1/network": true,
+		"/api/v1/compose": true, "/api/v1/services": true, "/api/v1/images": true,
+	}
+	writePaths := map[string]bool{
+		"/api/v1/containers/control": true, "/api/v1/containers/remove": true,
+		"/api/v1/containers/pull": true, "/api/v1/containers/create": true,
+		"/api/v1/compose/control": true, "/api/v1/services/control": true,
+	}
+	if readPaths[p] {
 		if body != "" {
 			return "", fmt.Errorf("read endpoint does not accept a body")
 		}
-	case "/api/v1/containers/control":
-		var v struct {
-			ContainerID string `json:"container_id"`
-			Action      string `json:"action"`
-		}
-		if len(body) > 4096 || json.Unmarshal([]byte(body), &v) != nil || v.ContainerID == "" {
-			return "", fmt.Errorf("invalid container request")
-		}
-		switch v.Action {
-		case "start", "stop", "restart":
-		default:
-			return "", fmt.Errorf("unsupported container action")
+	} else if writePaths[p] {
+		if len(body) > 8192 || !json.Valid([]byte(body)) {
+			return "", fmt.Errorf("invalid request body")
 		}
 		method = "POST"
-	default:
+	} else {
 		return "", fmt.Errorf("API endpoint is not supported")
 	}
 	resp, err := a.remote(context.Background(), method, p, strings.NewReader(body))
@@ -313,6 +374,33 @@ func (a *App) Request(p, body string) (string, error) {
 	}
 	return string(b), nil
 }
+// Query performs an authenticated GET against a read endpoint that takes query
+// parameters (history, logs). The path must stay on the local API allowlist.
+func (a *App) Query(p string) (string, error) {
+	base, _, _ := strings.Cut(p, "?")
+	switch base {
+	case "/api/v1/history", "/api/v1/containers/logs", "/api/v1/services/logs":
+	default:
+		return "", fmt.Errorf("API endpoint is not supported")
+	}
+	if len(p) > 2048 || strings.ContainsAny(p, "\r\n\x00") {
+		return "", fmt.Errorf("invalid query")
+	}
+	resp, err := a.remote(context.Background(), "GET", p, nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > 8*1024*1024 || !json.Valid(b) {
+		return "", fmt.Errorf("invalid or oversized server JSON response")
+	}
+	return string(b), nil
+}
+
 func (a *App) MountDrive(letter string) (string, error) {
 	return "", fmt.Errorf("automatic drive mapping unavailable: Windows WebClient cannot use HomeCloud Bearer authentication. Use Files over SSH; no unauthenticated proxy is opened")
 }

@@ -15,21 +15,6 @@ HomeCloud is two parts that talk over your local network:
 No cloud account, no telemetry — everything stays on your machines.
 
 <p align="center">
-  <img src="docs/main.png" alt="HomeCloud — connect to a server" width="720">
-</p>
-
-## Screenshots
-
-| Dashboard | Containers |
-|:---------:|:----------:|
-| ![Dashboard](docs/2nd.png) | ![Containers](docs/3rd.png) |
-
-| Files over SSH | Remote Desktop |
-|:--------------:|:--------------:|
-| ![Files](docs/files.png) | ![Remote Desktop](docs/rdp.png) |
-
-<p align="center">
-  <img src="docs/terminal.png" alt="HomeCloud SSH terminal" width="720">
 </p>
 
 ## Features
@@ -52,11 +37,10 @@ No cloud account, no telemetry — everything stays on your machines.
 
 ## Architecture
 
-![HomeCloud architecture](docs/net.png)
 
 - The **server** registers itself with
   `zeroconf.Register("homecloud", "_homecloud._tcp", ...)` and serves the REST
-  API on `:8080` by default:
+  API on `127.0.0.1:8080` by default:
   - `GET  /api/v1/health` — health check
   - `GET  /api/v1/stats` — CPU / memory snapshot
   - `GET  /api/v1/processes` — top processes
@@ -141,7 +125,7 @@ The client keeps everything in your user profile, never next to the exe:
 | What | Where |
 |------|-------|
 | Saved devices + encrypted credentials | `%LOCALAPPDATA%\HomeCloud\client.db` (SQLite) |
-| Passwords | Encrypted with Windows DPAPI (per-user key) |
+| Passwords | Optional, encrypted with Windows DPAPI (per-user key) |
 
 Override the database location with the `HOMECLOUD_CLIENT_DB` environment
 variable if you need to.
@@ -154,7 +138,6 @@ internal/server/          headless HTTP server + mDNS beacon
 internal/client/          Wails desktop client (Windows)
 internal/client/frontend/ UI (HTML/CSS/JS, xterm.js terminal)
 internal/client/payload/  embedded Linux server binary (build artifact)
-docs/                     screenshots used in this README
 build.ps1                 cross-compile + embed + Windows build
 package-release.ps1       pack a release zip
 ```

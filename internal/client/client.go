@@ -23,5 +23,6 @@ func Run() error {
 	}
 	// A modest initial window avoids the top title bar starting off-screen.
 	a := &App{}
-	return wails.Run(&options.App{Title: "HomeCloud", Width: 900, Height: 600, MinWidth: 640, MinHeight: 460, StartHidden: false, AssetServer: &assetserver.Options{Assets: root}, OnStartup: a.startup, OnShutdown: a.shutdown, Bind: []interface{}{a}})
+	go applyWindowIcon()
+	return wails.Run(&options.App{Title: "HomeCloud", Width: 1180, Height: 760, MinWidth: 860, MinHeight: 560, BackgroundColour: &options.RGBA{R: 14, G: 14, B: 16, A: 255}, StartHidden: false, AssetServer: &assetserver.Options{Assets: root}, OnStartup: a.startup, OnShutdown: a.shutdown, Bind: []interface{}{a}})
 }

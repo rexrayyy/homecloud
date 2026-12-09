@@ -18,7 +18,7 @@ func main() {
 		defaultMode = "client"
 	}
 	mode := flag.String("mode", defaultMode, "operating mode: server or client")
-	addr := flag.String("addr", ":8080", "server listen address")
+	addr := flag.String("addr", "127.0.0.1:8080", "server listen address")
 	flag.Parse()
 	switch *mode {
 	case "server":

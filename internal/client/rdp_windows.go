@@ -230,6 +230,11 @@ func (a *App) RDPConnect(r RDPRequest) (string, error) {
 	if cmd.Process != nil {
 		_ = cmd.Process.Release()
 	}
+	// The .rdp file carries the target and user; remove it once mstsc has read it.
+	go func() {
+		time.Sleep(3 * time.Second)
+		_ = os.Remove(file)
+	}()
 	msg := "RDP-сессия запущена: " + rdpTarget(host, port)
 	if seeded {
 		msg += " (учётные данные сохранены в Windows)"

@@ -22,6 +22,7 @@ var (
 	shell32                  = windows.NewLazySystemDLL("shell32.dll")
 	procSHBrowseForFolderW   = shell32.NewProc("SHBrowseForFolderW")
 	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
+	procCoTaskMemFree        = windows.NewLazySystemDLL("ole32.dll").NewProc("CoTaskMemFree")
 )
 
 const (
@@ -133,7 +134,7 @@ func pickFolder(title string) (string, error) {
 	if pidl == 0 {
 		return "", nil
 	}
-	defer windows.CoTaskMemFree(unsafe.Pointer(pidl))
+	defer procCoTaskMemFree.Call(pidl)
 	pathBuf := make([]uint16, 32768)
 	ok, _, _ := procSHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])))
 	if ok == 0 {

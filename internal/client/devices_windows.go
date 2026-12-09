@@ -284,11 +284,11 @@ func (a *App) SaveDevice(d Device) (Device, error) {
 	if user == "" || strings.ContainsAny(user, "\x00\r\n") {
 		return Device{}, fmt.Errorf("укажите пользователя SSH")
 	}
-	name := strings.TrimSpace(d.Name)
-	if name == "" {
-		name = host
-	}
-	if len(name) > 120 || strings.ContainsAny(name, "\x00\r\n") {
+	origName := strings.TrimSpace(d.Name)
+	origServerPort := d.ServerPort
+	origRDPPort := d.RDPPort
+	name := origName
+	if name != "" && (len(name) > 120 || strings.ContainsAny(name, "\x00\r\n")) {
 		return Device{}, fmt.Errorf("недопустимое имя устройства")
 	}
 	if d.Port == 0 {
@@ -351,8 +351,23 @@ func (a *App) SaveDevice(d Device) (Device, error) {
 		}
 	}
 	rec.Secret = secret
-	rec.Name, rec.Host, rec.User = name, host, user
-	rec.Port, rec.ServerPort, rec.RDPPort = d.Port, d.ServerPort, d.RDPPort
+	if origName != "" {
+		rec.Name = origName
+	} else if rec.Name == "" {
+		rec.Name = host
+	}
+	rec.Host, rec.User = host, user
+	rec.Port = d.Port
+	if origServerPort != 0 {
+		rec.ServerPort = origServerPort
+	} else if rec.ServerPort == 0 {
+		rec.ServerPort = d.ServerPort
+	}
+	if origRDPPort != 0 {
+		rec.RDPPort = origRDPPort
+	} else if rec.RDPPort == 0 {
+		rec.RDPPort = d.RDPPort
+	}
 	rec.Fingerprint = d.Fingerprint
 	rec.Password = ""
 	rec.Used = time.Now().UnixNano()

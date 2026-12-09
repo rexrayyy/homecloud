@@ -57,3 +57,6 @@ coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Generated icon resource (build.ps1)
+cmd/*.syso
