@@ -14,8 +14,23 @@ HomeCloud is two parts that talk over your local network:
 
 No cloud account, no telemetry — everything stays on your machines.
 
-<p align="center">
-</p>
+## Screenshots
+
+| Dashboard | Network |
+|:---------:|:-------:|
+| ![Dashboard](docs/stats.png) | ![Network](docs/net.png) |
+
+| Containers | Images |
+|:----------:|:------:|
+| ![Containers](docs/containers.png) | ![Images](docs/images.png) |
+
+| Services | Files |
+|:--------:|:-----:|
+| ![Services](docs/services.png) | ![Files](docs/files.png) |
+
+| Remote Desktop | Terminal |
+|:--------------:|:--------:|
+| ![Remote Desktop](docs/rdp.png) | ![Terminal](docs/terminal.png) |
 
 ## Features
 
